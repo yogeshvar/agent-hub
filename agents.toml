@@ -1,0 +1,58 @@
+# agent-hub workers. This is the file you normally edit.
+#
+# Each [agents.<name>] block defines one worker:
+#   cmd          argv list; "{prompt}" and "{cwd}" are replaced per job. No shell is used.
+#   mode         "headless"  - run cmd, capture stdout/stderr until it exits (preferred)
+#                "tmux-keys" - start cmd interactively in tmux, type the prompt, and treat
+#                              the job as done after `idle_secs` with no new output (fallback
+#                              for CLIs without a non-interactive flag; heuristic)
+#   isolate      "none"      - use your normal login
+#                "home"      - run with HOME=~/.agents/<name> so this worker has its own login
+#                              (your .gitconfig/.ssh are linked in). Use for a second account.
+#   config_env   instead of "home": set this env var to ~/.agents/<name>
+#                (e.g. CLAUDE_CONFIG_DIR for a second Claude login)
+#   login_cmd    argv for `hub login <name>` (default: cmd[0] with no args)
+#   max_parallel how many jobs of this worker may run at once
+#   auto_commit  commit leftover changes in the job's worktree when it finishes (default true)
+#
+# Run `hub doctor` after editing: it checks each binary and, for grok, looks for a
+# non-interactive flag in `grok --help` and tells you what to put here.
+
+[defaults]
+max_parallel = 2
+auto_commit = true
+# Prepended to every task. {cwd} and {branch} are filled in.
+preamble = """You are running unattended as a background worker in {cwd} (git branch: {branch}).
+Only change files inside this directory. Do not push. When finished, reply with a short summary
+of what you did and anything left undone.
+
+Task:
+"""
+
+[agents.claude]
+cmd = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"]
+mode = "headless"
+isolate = "none"
+max_parallel = 2
+
+[agents.opencode]
+cmd = ["opencode", "run", "{prompt}"]
+mode = "headless"
+isolate = "none"
+max_parallel = 2
+
+# xAI grok CLI, account A. `-p/--single <PROMPT>` runs one prompt without the UI
+# (seen in `grok --help` on macOS; `hub doctor` re-checks it on the hub).
+# `grok agent` ("Run Grok without the interactive UI") is an alternative.
+[agents.grok-a]
+cmd = ["grok", "-p", "{prompt}"]
+mode = "headless"
+isolate = "home"
+max_parallel = 1
+
+# Same CLI, account B: its own HOME, so log in once with `hub login grok-b`.
+[agents.grok-b]
+cmd = ["grok", "-p", "{prompt}"]
+mode = "headless"
+isolate = "home"
+max_parallel = 1

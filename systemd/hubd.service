@@ -1,0 +1,15 @@
+[Unit]
+Description=agent-hub dispatcher, inbox watcher and status page
+After=network-online.target
+
+[Service]
+Type=simple
+# A login shell picks up the PATH where claude/grok/opencode live (npm, bun, ~/.local/bin).
+ExecStart=/bin/bash -lc 'exec "$HOME/.local/bin/hub" daemon --port 8787'
+Restart=on-failure
+RestartSec=5
+# Job workers run in tmux sessions; don't kill them when the daemon restarts.
+KillMode=process
+
+[Install]
+WantedBy=default.target
