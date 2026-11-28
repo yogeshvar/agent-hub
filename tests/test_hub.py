@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import time
@@ -152,7 +153,7 @@ def test_mcp_tools():
     from hub import mcp_server
 
     names = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
-    assert names == {"hub_agents", "hub_run", "hub_status", "hub_wait", "hub_result", "hub_cancel"}
+    assert names == {"hub_agents", "hub_run", "hub_status", "hub_wait", "hub_result", "hub_cancel", "hub_usage"}
 
     started = mcp_server.hub_run("fake", "via mcp")
     done = mcp_server.hub_wait([started["id"]], timeout_secs=20)
@@ -171,3 +172,101 @@ def test_cli_run_wait_and_ls(capsys):
     assert cli.main(["ls"]) == 0
     assert "cli task" in capsys.readouterr().out
     assert cli.main(["run", "nope", "x"]) == 1
+
+
+# ── hub usage ───────────────────────────────────────────────────────────────
+
+CLAUDE_STREAM = "\n".join([
+    '{"type":"system","subtype":"init"}',
+    '{"type":"assistant","message":{"usage_report":{"rate_limits":{"limits":['
+    '{"kind":"session","group":"session","percent":23,"resets_at":"2026-11-28T07:40:00+00:00"},'
+    '{"kind":"weekly_all","group":"weekly","percent":91,"resets_at":"2026-11-29T00:00:00+00:00"}],'
+    '"extra_usage":{"is_enabled":false,"utilization":4.6}}}}}',
+    '{"type":"result","subtype":"success","result":"Current session: 23% used"}',
+])
+
+HERMES_AUTH = """xai-oauth (2 credentials):
+  #1  device_code          oauth   id=4387a3 priority=0 device_code ←
+  #2  spare                oauth   id=99aa00 priority=1 device_code rate-limited (1h 5m left)
+
+"""
+
+OPENCODE_COST = """last 7 days · all projects
+
+COST & TOKENS
+  cost                $1.25
+  input               12.5k
+  output              800
+  reasoning           0
+  cache read          0
+  cache write         0
+"""
+
+
+def test_usage_parse_claude():
+    from hub import usage
+
+    limits, note = usage.parse_claude(CLAUDE_STREAM)
+    assert [lim["label"] for lim in limits] == ["session (5h)", "weekly (all models)"]
+    assert limits[0]["percent"] == 23 and limits[0]["resets_at"] > 1.7e9
+    assert usage._status_for(limits) == "warn"
+    assert "extra usage off" in note
+    with pytest.raises(RuntimeError, match="nope"):
+        usage.parse_claude('{"type":"result","result":"nope"}')
+
+
+def test_usage_parse_hermes_opencode_grok(tmp_path):
+    from hub import usage
+
+    creds = usage.parse_hermes_auth(HERMES_AUTH)
+    assert creds[0] == {"provider": "xai-oauth", "index": 1, "active": True, "limited": False, "wait": None}
+    assert creds[1]["limited"] and creds[1]["wait"] == "1h 5m left"
+    assert usage.parse_opencode_cost(OPENCODE_COST) == {"tokens": 13300, "usd": 1.25}
+
+    assert usage.parse_grok_plan({"limits": [{"label": "weekly", "usedPercent": 40, "resetsAt": 1800000000}]}) == [
+        {"label": "weekly", "percent": 40.0, "resets_at": 1800000000.0}]
+    now = time.time()
+    recent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60))
+    old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3 * 86400))
+    rep = {"turns": [{"endedAt": recent, "totalTokens": 100, "costUsdTicks": 2e10},
+                     {"endedAt": old, "totalTokens": 50, "costUsdTicks": 1e10}]}
+    assert usage.sum_grok_turns([rep], now) == {"5h": {"tokens": 100, "usd": 2.0}, "7d": {"tokens": 150, "usd": 3.0}}
+
+    s = tmp_path / ".grok" / "sessions" / "%2Fx" / "abc"
+    s.mkdir(parents=True)
+    (s / "summary.json").write_text(json.dumps({"updated_at": recent}))
+    assert usage.grok_sessions(tmp_path / ".grok", now - 3600) == ["abc"]
+    assert usage.grok_sessions(tmp_path / ".grok", now + 60) == []
+
+
+def test_usage_collect_isolates_failures(monkeypatch, capsys):
+    from hub import cli, usage
+
+    monkeypatch.setenv("HUB_USAGE_HERMES", "0")
+    calls = []
+
+    def boom(name, agent):
+        calls.append(name)
+        raise RuntimeError("cli broke")
+
+    def ok(name, agent):
+        return usage._row(name, "claude", limits=[{"label": "session (5h)", "percent": 10.0, "resets_at": None}])
+
+    monkeypatch.setitem(usage.PROBES, "claude", ok)
+    monkeypatch.setitem(usage.PROBES, "grok", boom)
+    cfg_path = config.config_path()
+    cfg_path.write_text(cfg_path.read_text() + '\n[agents.claude]\ncmd = ["claude", "-p", "{prompt}"]\n'
+                        '[agents.grok-a]\ncmd = ["grok", "-p", "{prompt}"]\nisolate = "home"\n'
+                        '[agents.grok-b]\ncmd = ["grok", "-p", "{prompt}"]\nisolate = "home"\n')
+    rows = {r["name"]: r for r in usage.collect()}
+    assert rows["claude"]["status"] == "ok"
+    assert rows["grok-a"]["status"] == "error" and "cli broke" in rows["grok-a"]["note"]
+    assert sorted(calls) == ["grok-a", "grok-b"]  # separate homes are separate accounts
+    assert "fake" in rows["jobs"]["spend"]
+
+    assert cli.main(["usage", "--json"]) == 0
+    assert {r["name"] for r in json.loads(capsys.readouterr().out)} >= {"claude", "grok-a", "jobs"}
+    assert cli.main(["usage"]) == 0
+    out = capsys.readouterr().out
+    assert "session (5h)" in out and "error: cli broke" in out
+    assert cli.main(["usage", "--only", "nobody"]) == 1

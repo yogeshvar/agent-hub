@@ -9,7 +9,7 @@ import time
 
 from mcp.server.mcpserver import MCPServer
 
-from . import config, jobs, queue, runner
+from . import config, jobs, queue, runner, usage
 
 mcp = MCPServer("agent-hub")
 
@@ -85,6 +85,13 @@ def hub_cancel(job_id: str) -> dict:
     """Cancel a queued or running job."""
     ok = runner.cancel(job_id)
     return _summary(jobs.read(job_id)) | {"cancelled": ok}
+
+
+@mcp.tool()
+def hub_usage(only: str | None = None) -> list[dict]:
+    """Plan limits (percent used, reset time) and recent token/cost totals per subscription,
+    plus hub job counts. Use it to pick a worker with headroom. `only` = one agent name."""
+    return usage.collect(only=only)
 
 
 def main() -> None:
