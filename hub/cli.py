@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import config, inbox, isolate, jobs, queue, runner, web
+from . import config, inbox, isolate, jobs, queue, runner, usage, web
 
 HEADLESS_HINTS = re.compile(
     r"(-p\b|--prompt\b|--print\b|--headless\b|--non-interactive\b|--no-interactive\b|"
@@ -124,6 +124,15 @@ def cmd_agents(a: argparse.Namespace) -> int:
     for ag in cfg.agents.values():
         iso = ag.isolate if not ag.config_env else f"{ag.config_env}"
         print(f"{ag.name:<10} {ag.mode:<10} max={ag.max_parallel}  isolate={iso:<8} {' '.join(ag.cmd)}")
+    return 0
+
+
+def cmd_usage(a: argparse.Namespace) -> int:
+    rows = usage.collect(only=a.only)
+    if a.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        usage.print_table(rows)
     return 0
 
 
@@ -249,6 +258,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     s.add_parser("agents", help="list configured agents").set_defaults(fn=cmd_agents)
     s.add_parser("doctor", help="check CLIs, flags and logins").set_defaults(fn=cmd_doctor)
+
+    u = s.add_parser("usage", help="plan limits and recent usage for every subscription")
+    u.add_argument("--only", help="one agent name (e.g. claude, grok-a) or hermes / jobs")
+    u.add_argument("--json", action="store_true")
+    u.set_defaults(fn=cmd_usage)
 
     lo = s.add_parser("login", help="open an agent's CLI in its isolated home to sign in")
     lo.add_argument("agent")

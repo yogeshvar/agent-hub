@@ -47,6 +47,7 @@ hub attach <id>           # jump into its tmux session (Ctrl-b d to leave)
 hub result <id>           # output + branch to review
 git -C ~/code/app diff HEAD...hub/<id>
 hub kill <id>  |  hub clean     # cancel  |  remove finished worktrees (branches kept)
+hub usage                 # plan limits + recent usage per subscription (--json, --only grok-a)
 ```
 
 ### Let Claude orchestrate
@@ -57,7 +58,7 @@ hub kill <id>  |  hub clean     # cancel  |  remove finished worktrees (branches
 > hub_run on grok-a, grok-b and opencode, hub_wait for them, then review each branch and
 > tell me which to merge.
 
-Tools: `hub_agents`, `hub_run`, `hub_status`, `hub_wait`, `hub_result`, `hub_cancel`.
+Tools: `hub_agents`, `hub_run`, `hub_status`, `hub_wait`, `hub_result`, `hub_cancel`, `hub_usage`.
 
 ### Hand off work for later ("work on things for me")
 
